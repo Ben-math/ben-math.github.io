@@ -380,6 +380,12 @@
       line-height: 1.5;
     }
 
+    .closest-graph {max-width:700px;margin:1em auto}
+    .closest-graph-plot {position:relative;width:100%}
+    .closest-graph svg {display:block;width:100%;height:auto;background:#fff;border:1px solid #ddd;border-radius:8px}
+    .closest-graph svg text {font:18px Arial,sans-serif}
+    .closest-graph-label {position:absolute;transform:translate(-50%,-50%);background:#fffffff0;padding:1px 4px;font-size:clamp(11px,2vw,17px);white-space:nowrap}
+    .closest-graph figcaption {font-size:.9em;line-height:1.6;margin-top:.5em}
   </style>
 </head>
 <body>
@@ -501,7 +507,8 @@ fetch("/nav.html")
       if (roll < 0.15) return 1;
       if (roll < 0.30) return 2;
       if (roll < 0.65) return 3;
-      return 4;
+      if (roll < 0.80) return 4;
+      return 5;
     }
 
     function gcd(a, b) {
@@ -590,6 +597,49 @@ fetch("/nav.html")
       equivalentAnswers = null
     }) {
       return { id, label, expected, unit, prefix, suffix, tolerance, placeholder, equivalentAnswers };
+    }
+
+    function closestPointDiagram(f, px, py, xOpt, yOpt) {
+      const width=700,height=420,pad=48;
+      const xGap=Math.max(4,Math.abs(px-xOpt));
+      const xMin=Math.min(px,xOpt)-Math.max(2,xGap*.15);
+      const xMax=Math.max(px,xOpt)+Math.max(2,xGap*.15);
+      const localY=[py,yOpt,f(xOpt-1),f(xOpt+1)].filter(Number.isFinite);
+      const yGap=Math.max(4,Math.max(...localY)-Math.min(...localY));
+      const yMin=Math.min(...localY)-yGap*.2,yMax=Math.max(...localY)+yGap*.2;
+      const scale=Math.min((width-2*pad)/(xMax-xMin),(height-2*pad)/(yMax-yMin));
+      const X=x=>width/2+(x-(xMin+xMax)/2)*scale;
+      const Y=y=>height/2-(y-(yMin+yMax)/2)*scale;
+      const A={x:X(px),y:Y(py)},P={x:X(xOpt),y:Y(yOpt)},C={x:X(xOpt),y:Y(py)};
+      let path='',drawing=false;
+      for(let i=0;i<=900;i++) {
+        const x=xMin+(xMax-xMin)*i/900,y=f(x);
+        if(!Number.isFinite(y)){drawing=false;continue;}
+        path+=`${drawing?'L':'M'}${X(x).toFixed(2)},${Y(y).toFixed(2)} `;drawing=true;
+      }
+      const line=(a,b,color,dash='')=>`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color}" stroke-width="2.5" ${dash?'stroke-dasharray="'+dash+'"':''}/>`;
+      const label=(x,y,math)=>`<span class="closest-graph-label" style="left:${100*x/width}%;top:${100*y/height}%">\\(${math}\\)</span>`;
+      const shifted=(name,n)=>name+(n<0?'+'+(-n):'-'+n);
+      const hx=(A.x+C.x)/2,hy=A.y+(P.y<A.y?23:-23);
+      const vx=P.x+(A.x>P.x?-27:27),vy=(P.y+C.y)/2;
+      const dx=A.x-P.x,dy=A.y-P.y,length=Math.hypot(dx,dy);
+      let nx=-dy/length,ny=dx/length;
+      if(nx*(C.x-(P.x+A.x)/2)+ny*(C.y-(P.y+A.y)/2)>0){nx=-nx;ny=-ny;}
+      const axes=(xMin<=0&&xMax>=0?line({x:X(0),y:pad},{x:X(0),y:height-pad},'#aaa'):'')+
+        (yMin<=0&&yMax>=0?line({x:pad,y:Y(0)},{x:width-pad,y:Y(0)},'#aaa'):'');
+      const right=9,sx=Math.sign(A.x-C.x),sy=Math.sign(P.y-C.y);
+      const marker=`<path d="M${C.x+sx*right},${C.y} v${sy*right} h${-sx*right}" fill="none" stroke="#666"/>`;
+      return `<figure class="closest-graph"><div class="closest-graph-plot">
+        <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Graph of the curve, target point A, and the right triangle joining A to the closest point P">
+          <defs><clipPath id="closest-graph-clip"><rect x="${pad}" y="${pad}" width="${width-2*pad}" height="${height-2*pad}"/></clipPath></defs>
+          ${axes}<g clip-path="url(#closest-graph-clip)"><path d="${path}" fill="none" stroke="#2872a1" stroke-width="3"/></g>
+          ${line(A,C,'#c78518','6 4')}${line(C,P,'#c78518','6 4')}${line(A,P,'#8d3b85')}${marker}
+          <circle cx="${A.x}" cy="${A.y}" r="5" fill="#c43f36"/><circle cx="${P.x}" cy="${P.y}" r="5" fill="#2872a1"/>
+          <text x="${A.x+10}" y="${A.y-9}" fill="#a52b25">A</text><text x="${P.x-18}" y="${P.y-10}" fill="#1b567b">P</text>
+        </svg>
+        ${label(hx,hy,`|${shifted('x',px)}|`)}${label(vx,vy,`|${shifted('f(x)',py)}|`)}
+        ${label((A.x+P.x)/2+nx*25,(A.y+P.y)/2+ny*25,'D(x)')}
+        </div><figcaption>\\(A=(${px},${py})\\); \\(P=(x,f(x))\\) is shown at the closest point on the curve.</figcaption></figure>`;
     }
 
     function makeFrameworkProblem(type) {
@@ -1010,6 +1060,97 @@ fetch("/nav.html")
         };
       }
 
+
+      if (type === 5) {
+        const family = randomChoice(['line', 'parabola', 'square-root']);
+        const h = randomInteger(-3, 3), v = randomInteger(-3, 3);
+        const sign = randomChoice([-1, 1]);
+        const signed = n => n < 0 ? String(n) : n > 0 ? `+${n}` : '';
+        const shifted = (name, n) => `${name}${signed(-n)}`;
+        const squared = expression => `\\left(${expression}\\right)^2`;
+        // Coefficients are stored in ascending powers, for clean expanded algebra.
+        const terms = coefficients => coefficients.map((n, power) => ({n, power})).reverse()
+          .filter(({n}) => n !== 0).map(({n, power}, index) =>
+            `${n<0?'-':index?'+':''}${Math.abs(n)===1&&power?'':Math.abs(n)}${power===0?'':power===1?'x':`x^{${power}}`}`);
+        const poly = coefficients => terms(coefficients).join('') || '0';
+        const shortPoly = poly;
+        const squarePoly = coefficients => {
+          const out = Array(2*coefficients.length-1).fill(0);
+          coefficients.forEach((a,i)=>coefficients.forEach((b,j)=>out[i+j]+=a*b));
+          return out;
+        };
+        let curve, px, py, xOpt, yOpt, distancePoly, expanded, domain='', yExact, yEvaluation, evaluateCurve;
+        if(family==='line') {
+          const slope=randomChoice([-3,-2,-1,1,2,3]);
+          const offset=randomChoice([-2,-1,1,2]);
+          xOpt=randomInteger(-4,4);yOpt=slope*xOpt+v;
+          px=xOpt-slope*offset;py=yOpt+offset;
+          curve=poly([v,slope]);
+          evaluateCurve=x=>slope*x+v;
+          distancePoly=squarePoly([v-py,slope]);
+          yExact=String(yOpt);yEvaluation=`${slope}\\left(${xOpt}\\right)${signed(v)}`;
+        } else if(family==='parabola') {
+          const r=randomChoice([-2,-1,1,2]),e=randomInteger(1,3);
+          const A=2*r*r*r+(2*e+1)*r;
+          px=h+A;py=v-sign*e;xOpt=h+r;yOpt=v+sign*r*r;
+          const f=[sign*h*h+v,-2*sign*h,sign];
+          evaluateCurve=x=>f[0]+f[1]*x+f[2]*x*x;
+          curve=poly(f);distancePoly=squarePoly([f[0]-py,f[1],f[2]]);
+          yExact=String(yOpt);yEvaluation=poly(f).replace(/x/g,`\\left(${xOpt}\\right)`);
+        } else {
+          const e=randomInteger(1,5);
+          evaluateCurve=x=>x<h?NaN:v+sign*Math.sqrt(x-h);
+          px=h+e;py=v;xOpt=px-0.5;yOpt=v+sign*Math.sqrt(e-0.5);
+          curve=`${sign===1?'':'-'}\\sqrt{${shifted('x',h)}}${signed(v)}`;
+          domain=`\\quad(x\\ge ${h})`;
+          distancePoly=[-h,1,0];
+          expanded=`${poly([px*px,-2*px,1])}+x${signed(-h)}`;
+          const radicand=formatNumber(e-0.5);
+          yExact=`${sign===1?'':'-'}\\sqrt{${radicand}}${signed(v)}`;
+          yEvaluation=`${sign===1?'':'-'}\\sqrt{${shifted(formatNumber(xOpt),h)}}${signed(v)}`;
+        }
+        distancePoly[0]+=px*px;distancePoly[1]-=2*px;distancePoly[2]+=1;
+        const derivative=distancePoly.slice(1).map((n,i)=>n*(i+1));
+        const radicand=shortPoly(distancePoly), derivativeTex=shortPoly(derivative);
+        const rootTex=formatNumber(xOpt), point=`\\left(${px},${py}\\right)`;
+        const htmlHint=(text,math)=>({kind:'html',content:`<p>${text}</p>\\[${math}\\]`});
+        let distanceSteps=`D(x)&=\\sqrt{${squared(shifted('x',px))}+${squared(curve+(py===0?'-0':py>0?'-'+py:'+'+(-py)))}}`;
+        if(family==='square-root')distanceSteps+=`\\\\&=\\sqrt{${expanded}}`;
+        distanceSteps+=`\\\\&=\\sqrt{${radicand}}`;
+        const hints=[
+          htmlHint('The general form of a point on the curve is given by',`\\left(x,${curve}\\right).`),
+          htmlHint(`So the distance between a point on \\(f(x)\\) and the point \\(${point}\\) is given by`,
+            `\\begin{aligned}${distanceSteps}\\end{aligned}`),
+          htmlHint('To minimize the distance, we find its derivative and check its critical points:',
+            `\\begin{aligned}D'(x)&=\\frac{1}{2}\\left(${radicand}\\right)^{-\\frac12}\\cdot\\left(${derivativeTex}\\right)\\\\&=\\frac{${derivativeTex}}{2\\sqrt{${radicand}}}\\end{aligned}`)
+        ];
+        hints[1].content+=closestPointDiagram(evaluateCurve,px,py,xOpt,yOpt);
+        let rootSteps=`${poly(derivative)}=0\\\\x=${rootTex}`;
+        if(family==='parabola') {
+          // Factor directly in x; no change of variable is needed.
+          const lead=derivative[3], middle=derivative[2]+xOpt*lead;
+          const constant=derivative[1]+xOpt*middle;
+          const factor=poly([constant,middle,lead]);
+          const discriminant=middle*middle-4*lead*constant;
+          hints.push(htmlHint('The denominator is positive, so the derivative is zero exactly when its numerator is zero:',
+            `\\begin{gathered}${shortPoly(derivative)}=0\\\\\\left(${shifted('x',xOpt)}\\right)\\left(${factor}\\right)=0\\end{gathered}`));
+          hints.push(htmlHint('The quadratic factor is always positive: its leading coefficient is positive and its discriminant is negative.',
+            `\\begin{gathered}b^2-4ac=${discriminant}<0\\\\\\text{Thus the only critical point is }x=${rootTex}.\\end{gathered}`));
+        } else hints.push(htmlHint('The denominator is positive, so the derivative is zero exactly when its numerator is zero:',
+          `\\begin{gathered}${rootSteps}\\end{gathered}`));
+        hints.push(htmlHint('The derivative changes from negative to positive at this critical point, so the distance has a minimum there.',
+          `\\begin{gathered}D'(x)<0\\quad\\text{when }${family==='square-root'?`${h}<`:''}x<${rootTex},\\\\D'(x)>0\\quad\\text{when }x>${rootTex}.\\end{gathered}`));
+        if(family==='square-root')hints.push(htmlHint('We also check the endpoint of the curve. Its distance is larger, so the critical point gives the absolute minimum.',
+          `\\begin{aligned}D(${h})&=${px-h},\\\\D(${rootTex})&=\\frac{\\sqrt{${4*(px-h)-1}}}{2}<${px-h}.\\end{aligned}`));
+        hints.push(htmlHint('We find the y-coordinate of this closest point on the curve:',
+          yEvaluation===yExact?`f\\left(${rootTex}\\right)=${yExact}.`:
+          `\\begin{aligned}f\\left(${rootTex}\\right)&=${yEvaluation}\\\\&=${yExact}.\\end{aligned}`));
+        hints.push(htmlHint('So the closest point on the curve is',`\\boxed{\\left(${rootTex},${yExact}\\right)}.`));
+        return {type:5,family,title:'',
+          questionHtml:`<p>Find the point on the curve \\(f(x)=${curve}${domain}\\) which is closest to the point \\(${point}\\).</p>`,
+          answers:[makeAnswerField({id:'x-coordinate',label:'x-coordinate',expected:xOpt}),
+            makeAnswerField({id:'y-coordinate',label:'y-coordinate',expected:yOpt})],hints};
+      }
 
       if (type === 4) {
         const subtype = randomInteger(1, 5);

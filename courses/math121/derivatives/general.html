@@ -270,7 +270,7 @@ fetch("/nav.html")
       return {
         kind: 'atom',
         functionType: 'exp',
-        base: chance(0.5) ? 'e' : integerExcluding(-9, 9, [-1, 0, 1]),
+        base: chance(0.5) ? 'e' : randomInt(2, 9),
       };
     }
 

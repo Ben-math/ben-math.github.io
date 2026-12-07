@@ -26,6 +26,15 @@
       justify-content: center;
       gap: 0.8em 1.35em;
     }
+    #my-activity.activity-box-short {
+      height:auto !important;
+      min-height:320px;
+      max-height:none;
+      box-sizing:border-box;
+      overflow:visible;
+      padding:1.25em;
+    }
+    #my-activity mjx-container[display="true"] {margin:1em 0}
   </style>
 </head>
 <body>
@@ -228,7 +237,7 @@ fetch("/nav.html")
         const numberOfFunctions = randomInt(1, 3);
         const numberOfRules = randomInt(0, 2);
         return {
-          rules: shuffledRules.slice(0, numberOfRules),
+          rules: chance(0.8) ? ['chain', ...shuffledRules.filter(rule=>rule!=='chain').slice(0,chance(0.5)?1:0)] : shuffledRules.slice(0, numberOfRules),
           functionTypes: shuffledFunctions.slice(0, numberOfFunctions),
           usedRandom: true,
         };
@@ -457,7 +466,7 @@ fetch("/nav.html")
       return structuralNode(composition, h);
     }
 
-    function buildQuestionExpression(functionTypes, selectedRules) {
+    function buildBaseQuestionExpression(functionTypes, selectedRules) {
       const hasProduct = selectedRules.includes('product');
       const hasQuotient = selectedRules.includes('quotient');
       const hasChain = selectedRules.includes('chain');
@@ -542,6 +551,29 @@ fetch("/nav.html")
       return fallbackAtom;
     }
 
+    function buildQuestionExpression(functionTypes, selectedRules) {
+      const tree=buildBaseQuestionExpression(functionTypes,selectedRules);
+      if(!selectedRules.includes('chain'))return tree;
+      const chainDepthRoll=Math.random();
+      if(chainDepthRoll<0.60)return tree;
+      // Enrich an existing inner function, retaining the selected structural rules.
+      const candidates=[];
+      function collect(node) {
+        if(node.kind==='compose'||node.kind==='power')candidates.push(node);
+        for(const key of ['left','right','outer','inner','base'])if(node[key])collect(node[key]);
+      }
+      collect(tree);
+      if(!candidates.length)return tree;
+      const target=candidates[candidates.length-1];
+      const key=target.kind==='compose'?'inner':'base';
+      const extra=chainDepthRoll<0.90?1:2;
+      for(let i=0;i<extra;i++) {
+        const outer=generateAtom(chooseRandom(functionTypes.length?functionTypes:['poly']));
+        target[key]=composeNode(outer,target[key]);
+      }
+      return tree;
+    }
+
     function nonPolyOrPowerBase(preferredOuter, possibleInners) {
       if (preferredOuter.functionType !== 'poly') return preferredOuter;
       const nonPolyInner = possibleInners.find(node => node.functionType && node.functionType !== 'poly');
@@ -569,7 +601,7 @@ fetch("/nav.html")
       currentExpressionLatex = render(expressionTree);
       currentGenerationData = { selection, expressionTree };
 
-      fxDisplay.textContent = `\\[ \\text{Find the derivative of } \\hspace{5mm} f(x) = ${currentExpressionLatex} \\]`;
+      fxDisplay.textContent = `\\[ \\text{Find the derivative of } \\hspace{5mm} f(x) = ${formatMathRows(currentExpressionLatex)} \\]`;
       if (window.MathJax) MathJax.typeset([fxDisplay]);
 
       const derivativeWork = buildHintSteps(expressionTree);
@@ -583,8 +615,93 @@ fetch("/nav.html")
     });
 
 
+    // Maximum estimated typeset width from 6,000 original-generator problems.
+    const MATH_LINE_LIMIT=128;
+    // Estimate horizontal typeset length, counting fractions by their wider part.
+    function mathLayoutTree(source) {
+      let i=0;
+      function group() {
+        if(source[i]!=='{')return [atom()];
+        i++;const result=sequence('}');i++;return result;
+      }
+      function atom() {
+        if(source.startsWith('\\left',i)) {
+          i+=5;const open=source[i++];const body=sequence('\\right');i+=6;const close=source[i++];
+          return {kind:'bracket',open,close,body};
+        }
+        if(source[i]==='{')return {kind:'brace',body:group()};
+        if(source[i]==='\\') {
+          const match=source.slice(i).match(/^\\[a-zA-Z]+|^\\./);const command=match?match[0]:source[i];i+=command.length;
+          if(command==='\\frac')return {kind:'fraction',num:group(),den:group()};
+          if(command==='\\sqrt')return {kind:'root',body:group()};
+          if(command==='\\text')return {kind:'text',body:group()};
+          return {kind:'leaf',value:command};
+        }
+        return {kind:'leaf',value:source[i++]};
+      }
+      function sequence(end='') {
+        const nodes=[];
+        while(i<source.length&&(!end||!source.startsWith(end,i))) {
+          if(source[i]==='^'||source[i]==='_') {
+            const operator=source[i++],body=group(),base=nodes.pop();
+            nodes.push({kind:'script',base,operator,body});
+          } else {
+            const node=atom(),previous=nodes[nodes.length-1];
+            const prefix=previous&&previous.kind==='script'?previous.base:previous;
+            if(node.kind==='bracket'&&prefix&&prefix.kind==='leaf'&&/^\\(?:sin|cos|tan|sec|csc|cot|ln|log|arcsin|arccos|arctan)$/.test(prefix.value)) {
+              nodes.pop();nodes.push({kind:'call',prefix:previous,argument:node});
+            } else nodes.push(node);
+          }
+        }
+        return nodes;
+      }
+      return sequence();
+    }
+    function mathNodeWidth(node) {
+      if(node.kind==='leaf')return node.value.startsWith('\\')?(/\\(?:quad|qquad)/.test(node.value)?2:1.5):(/\s/.test(node.value)?0:1);
+      if(node.kind==='call')return mathNodeWidth(node.prefix)+mathNodeWidth(node.argument);
+      if(node.kind==='fraction')return Math.max(mathRowWidth(node.num),mathRowWidth(node.den))+2;
+      if(node.kind==='script')return mathNodeWidth(node.base)+.65*mathRowWidth(node.body);
+      return mathRowWidth(node.body)+(node.kind==='bracket'?2:node.kind==='root'?1:0);
+    }
+    function mathRowWidth(nodes) {return nodes.reduce((n,node)=>n+mathNodeWidth(node),0);}
+    function formatMathRows(source,limit=MATH_LINE_LIMIT) {
+      function plain(node,budget) {
+        if(node.kind==='leaf')return node.value;
+        if(node.kind==='text')return `\\text{${node.body.map(n=>plain(n,budget)).join('')}}`;
+        if(node.kind==='call')return plain(node.prefix,budget)+plain(node.argument,budget-2);
+        if(node.kind==='bracket')return `\\left${node.open}${layout(node.body,budget-2)}\\right${node.close}`;
+        if(node.kind==='fraction')return `\\frac{${layout(node.num,budget-2)}}{${layout(node.den,budget-2)}}`;
+        if(node.kind==='root')return `\\sqrt{${layout(node.body,budget-1)}}`;
+        if(node.kind==='script')return `${plain(node.base,budget)}${node.operator}{${layout(node.body,budget/.65)}}`;
+        return `{${node.body.map(n=>plain(n,budget)).join('')}}`;
+      }
+      function layout(nodes,budget) {
+        budget=Math.max(12,budget);
+        if(mathRowWidth(nodes)<=budget)return nodes.map(n=>plain(n,budget)).join('');
+        const rows=[];let current=[],width=0;
+        for(let i=0;i<nodes.length;i++) {
+          const node=nodes[i],w=Math.min(mathNodeWidth(node),budget);
+          // Break before a term or adjacent bracketed factor, never inside a command.
+          const next=nodes[i+1];
+          const safe=current.length&&((node.kind==='leaf'&&/^[+-]$/.test(node.value))||node.kind==='bracket'||node.kind==='fraction'||node.kind==='root'||node.kind==='call'||node.kind==='script');
+          if(safe&&width+w>budget*.8&&current[current.length-1].value!=='=') {
+            const last=current[current.length-1];
+            const sign=last.kind==='leaf'&&/^[+-]$/.test(last.value)?current.pop():null;
+            if(current.length)rows.push(current);
+            current=sign?[sign]:[];width=sign?1:0;
+          }
+          current.push(node);width+=w;
+        }
+        if(current.length)rows.push(current);
+        if(rows.length===1)return rows[0].map(n=>plain(n,budget)).join('');
+        return `\\begin{aligned}&${rows.map((row,index)=>(index&&!/^[+-]$/.test(row[0].value||'')?'\\cdot ':'')+row.map(n=>plain(n,budget)).join('')).join('\\\\&')}\\end{aligned}`;
+      }
+      return layout(mathLayoutTree(source),limit);
+    }
+
     function latexStep(exprLatex) {
-      return `\\[ ${exprLatex} \\]`;
+      return `\\[ ${formatMathRows(exprLatex)} \\]`;
     }
 
     function replaceOnce(source, target, replacement) {
@@ -832,7 +949,7 @@ fetch("/nav.html")
       answerDiv.classList.add('math');
       answerDiv.style.textAlign = 'center';
       answerDiv.style.fontSize = '24px';
-      answerDiv.textContent = finalAnswerLatex ? `\\[ f'(x) = ${finalAnswerLatex} \\]` : `\\[ \\text{Press Start to generate a problem first.} \\]`;
+      answerDiv.textContent = finalAnswerLatex ? latexStep(`f'(x) = ${finalAnswerLatex}`) : `\\[ \\text{Press Start to generate a problem first.} \\]`;
       activityBox.appendChild(answerDiv);
       if (window.MathJax) MathJax.typeset([answerDiv]);
     });

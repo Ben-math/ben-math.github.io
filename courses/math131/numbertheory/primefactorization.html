@@ -573,7 +573,7 @@ fetch("/nav.html")
         eq1.textContent = '=';
     
         // Non-interactive middle: locked decomposition of (numerVal)/(denominator)
-        const numerMap = factorMapSmall(numerVal);
+
         const midBlock = document.createElement('div');
         midBlock.className = 'reduce-frac';
         const midTop = document.createElement('div'); midTop.className = 'reduce-num';
@@ -591,7 +591,7 @@ fetch("/nav.html")
           sup.appendChild(box); term.appendChild(sup); rowEl.appendChild(term);
         }
     
-        primesUnion.forEach(p => addLocked(midTop, p, numerMap.get(p) || 0));
+        midTop.textContent = String(numerVal);
         primesUnion.forEach(p => addLocked(midBot, p, denMap.get(p) || 0));
     
         const midBar = document.createElement('div');
@@ -606,7 +606,7 @@ fetch("/nav.html")
         eq2.className = 'reduce-equals';
         eq2.textContent = '=';
     
-        // Interactive right side targets: denominator -> LCM; numerator -> numerMap + (LCM - denMap)
+        // Keep the original numerator intact; append only the LCD multipliers.
         const targetDen = new Map();
         const targetNum = new Map();
         primesUnion.forEach(p => {
@@ -614,13 +614,16 @@ fetch("/nav.html")
           const d = denMap.get(p) || 0;
           const delta = l - d;
           targetDen.set(p, l);
-          targetNum.set(p, (numerMap.get(p) || 0) + delta);
+          targetNum.set(p, delta);
         });
     
         const interBlock = document.createElement('div');
         interBlock.className = 'reduce-frac';
         const interTop = document.createElement('div'); interTop.className = 'reduce-num';
         const interBot = document.createElement('div'); interBot.className = 'reduce-den';
+        const originalNumerator = document.createElement('span');
+        originalNumerator.textContent = String(numerVal);
+        interTop.appendChild(originalNumerator);
     
         // Inputs with correctness tracking
         const correctNum = new Map();
@@ -703,7 +706,13 @@ fetch("/nav.html")
           rowEl.appendChild(term);
         }
     
-        primesUnion.forEach(p => addPrimeWithInput(interTop, p, targetNum, (q, ok) => { correctNum.set(q, ok); }));
+        primesUnion.forEach(p => {
+          if (targetNum.get(p) > 0) {
+            addPrimeWithInput(interTop, p, targetNum, (q, ok) => { correctNum.set(q, ok); });
+          } else {
+            correctNum.set(p, true);
+          }
+        });
         primesUnion.forEach(p => addPrimeWithInput(interBot, p, targetDen, (q, ok) => { correctDen.set(q, ok); }));
     
         const bar2 = document.createElement('div');
